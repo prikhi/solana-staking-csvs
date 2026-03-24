@@ -2,6 +2,7 @@
 
 ## master
 
+* Migrate to new `api.solanaview.com` API host.
 
 
 ## v0.2.0.0

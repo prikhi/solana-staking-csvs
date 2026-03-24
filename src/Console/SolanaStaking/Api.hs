@@ -115,7 +115,7 @@ mkConfig (T.pack -> cApiKey) (T.pack -> cAccountPubKey) = Config {..}
 
 -- | Base URL to Solana Beach's API
 baseUrl :: Url 'Https
-baseUrl = https "api.solanabeach.io" /: "v2"
+baseUrl = https "api.solanaview.com" /: "v2"
 
 
 -- | Get the staking accounts for the 'cAccountPubKey'.
