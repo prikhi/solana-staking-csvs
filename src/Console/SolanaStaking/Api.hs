@@ -55,6 +55,7 @@ import Data.Aeson
     , (.:)
     , (.:?)
     )
+import Data.Aeson.Types (prependFailure)
 import Data.Bifunctor (second)
 import Data.Scientific (FPFormat (Fixed), Scientific, formatScientific)
 import Data.Text.Encoding (encodeUtf8)
@@ -115,7 +116,7 @@ mkConfig (T.pack -> cApiKey) (T.pack -> cAccountPubKey) = Config {..}
 
 -- | Base URL to Solana Beach's API
 baseUrl :: Url 'Https
-baseUrl = https "api.solanaview.com" /: "v2"
+baseUrl = https "transition-api.solanaview.com"
 
 
 -- | Get the staking accounts for the 'cAccountPubKey'.
@@ -185,19 +186,19 @@ getStakeRewards
     => StakingPubKey
     -> Maybe Integer
     -> m (APIResponse StakingRewards)
-getStakeRewards (StakingPubKey stakeAccountPubkey) mbOffset = do
+getStakeRewards (StakingPubKey stakeAccountPubkey) mbBefore = do
     getReq
         (baseUrl /: "account" /: stakeAccountPubkey /: "staking-rewards")
         ( queryParam "limit" (Just 1000 :: Maybe Integer)
-            <> queryParam "offset" mbOffset
+            <> queryParam "before" mbBefore
         )
 
 
 -- | Get all the staking rewards for the given account.
 --
--- The API's @stake-rewards@ route only returns a maximum of 5 rewards, so
--- we have to use the earliest epoch as the @cursor@ in an additional
--- request to see if there are any more rewards.
+-- We hit the @staking-rewards@ route with limit of 1000 rewards, so we use
+-- the earliest epoch as the @cursor@ in an additional request to see if
+-- there are any more rewards.
 getAllStakeRewards
     :: (MonadReader Config m, MonadCatch m, MonadIO m)
     => StakingPubKey
@@ -207,7 +208,7 @@ getAllStakeRewards pubkey =
         >>= runApi
         >>= getStakeRewardsUntil
             pubkey
-            (const True)
+            (const False)
             ([], [])
 
 
@@ -236,8 +237,8 @@ getYearsStakeRewards pubkey year =
         let years = map rewardYear rewards in any (< year) years
 
 
--- | Fetch staking rewards until we get less than 5 rewards or the general
--- predicate returns true.
+-- | Fetch staking rewards until we get no rewards or the general predicate
+-- returns true.
 getStakeRewardsUntil
     :: (MonadReader Config m, MonadCatch m, MonadIO m)
     => StakingPubKey
@@ -251,30 +252,29 @@ getStakeRewardsUntil pubkey cond (errs, rws) = \case
         if null res.srRewards || cond res.srRewards
             then return (errs, res.srRewards <> rws)
             else
-                let offset = res.srPagination.limit + res.srPagination.offset
-                 in getStakeRewards pubkey (Just offset)
+                let before = minimum $ srEpoch <$> res.srRewards
+                 in getStakeRewards pubkey (Just before)
                         >>= runApi
                         >>= getStakeRewardsUntil pubkey cond (errs, res.srRewards <> rws)
 
 
 data StakingRewards = StakingRewards
     { srRewards :: [StakeReward]
-    , srPagination :: PaginationData
     }
     deriving (Show, Read, Eq, Generic)
 
 
 instance FromJSON StakingRewards where
-    parseJSON = withObject "StakingRewards" $ \o -> do
-        srRewards <- o .: "rewards"
-        srPagination <- o .: "pagination"
-        pure StakingRewards {..}
+    parseJSON =
+        prependFailure "parsing StakingRewards failed, "
+            . fmap StakingRewards
+            . parseJSON
 
 
 -- | A Staking Reward Payment.
 data StakeReward = StakeReward
     { srEpoch :: Integer
-    -- ^ The Epoch the reward was paid.
+    -- ^ The Epoch the reward was earned.
     , srSlot :: Integer
     -- ^ The 'Block' number of the reward.
     , srAmount :: Lamports
@@ -286,10 +286,7 @@ data StakeReward = StakeReward
 
 instance FromJSON StakeReward where
     parseJSON = withObject "StakeReward" $ \o -> do
-        -- v1 API returned a different epoch than v2.
-        -- We continue returning the v1 amount(1 less than v2).
-        -- Maybe "effective" vs "granted" epoch?
-        srEpoch <- pred <$> o .: "epoch"
+        srEpoch <- o .: "epoch"
         srSlot <- o .: "slot"
         srAmount <- o .: "lamports"
         srTimestamp <- o .: "timestamp"
@@ -323,22 +320,6 @@ instance FromJSON Block where
                 >>= fmap (fromInteger . (truncate @Scientific))
                     . (.: "absolute")
         return Block {..}
-
-
-data PaginationData = PaginationData
-    { total :: Integer
-    , offset :: Integer
-    , limit :: Integer
-    }
-    deriving (Show, Read, Eq, Generic)
-
-
-instance FromJSON PaginationData where
-    parseJSON = withObject "PaginationData" $ \o -> do
-        total <- o .: "total"
-        offset <- o .: "offset"
-        limit <- o .: "limit"
-        pure PaginationData {..}
 
 
 -- | Generic GET request to the Solana Beach API with up to 5 retries for
@@ -377,11 +358,11 @@ getReq endpoint options = fetchWithRetries 0
                         liftIO $ threadDelay $ 10 * 1000000
                         fetchWithRetries (retryCount + 1)
                     RateLimitResponse wait -> do
-                        liftIO $
-                            hPutStrLn stderr $
-                                "Exceeded rate limit, waiting "
-                                    <> show wait
-                                    <> " seconds before retrying..."
+                        liftIO
+                            $ hPutStrLn stderr
+                            $ "Exceeded rate limit, waiting "
+                                <> show wait
+                                <> " seconds before retrying..."
                         liftIO $ threadDelay $ wait * 1000000
                         fetchWithRetries retryCount
                     _ -> return respBody
@@ -395,9 +376,9 @@ getReq endpoint options = fetchWithRetries 0
             Left e@(VanillaHttpException (HttpExceptionRequest _ (StatusCodeException resp body))) ->
                 if statusCode (responseStatus resp) == 429
                     then
-                        either (liftIO . throwIO . JsonHttpException) return $
-                            eitherDecode $
-                                LBS.fromStrict body
+                        either (liftIO . throwIO . JsonHttpException) return
+                            $ eitherDecode
+                            $ LBS.fromStrict body
                     else liftIO $ throwIO e
             Left e -> liftIO $ throwIO e
             Right r -> return $ responseBody r

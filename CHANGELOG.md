@@ -2,6 +2,9 @@
 
 ## master
 
+* Fix fetching of all staking rewards.
+* Migrate _again_ from the `api` subdomain to `transition-api` subdomain
+    API host.
 * Migrate to new `api.solanaview.com` API host.
 
 
