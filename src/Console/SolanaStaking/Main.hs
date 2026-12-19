@@ -20,7 +20,6 @@ import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Data.Version (showVersion)
 import System.Console.CmdArgs
     ( Data
-    , Typeable
     , argPos
     , cmdArgs
     , def
