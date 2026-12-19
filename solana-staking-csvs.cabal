@@ -73,7 +73,7 @@ library
     , http-client <1
     , http-types <1
     , mtl ==2.*
-    , req >=3.4 && <4
+    , req >=3.4 && <5
     , scientific <1
     , text <3
     , time <2

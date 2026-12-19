@@ -2,6 +2,7 @@
 
 ## master
 
+* Fix upper-bounds for `req`.
 * Fix fetching of all staking rewards.
 * Migrate _again_ from the `api` subdomain to `transition-api` subdomain
     API host.

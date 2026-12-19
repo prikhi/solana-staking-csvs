@@ -127,7 +127,7 @@ data Args = Args
     , argAggregate :: Bool
     -- ^ Aggregate rewards into single-day transactions.
     }
-    deriving (Show, Read, Eq, Data, Typeable)
+    deriving (Show, Read, Eq, Data)
 
 
 -- | Parse the CLI arguments with 'System.Console.CmdArgs'.
